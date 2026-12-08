@@ -76,7 +76,7 @@
     var cat = card.querySelector('.card-cat'), p = card.querySelector('.card-body > p');
     card._cat = cat ? cat.textContent : '';
     card._desc = p ? p.textContent : '';
-    card._search = norm(card._name + ' ' + card._cat + ' ' + card._desc);
+    card._search = norm([card._name, card._cat, card.dataset.category, card._desc, card._gros].concat(card._sizes.map(function(s){ return s.label + ' ' + s.price; })).join(' '));
     card._min = card._sizes.length ? Math.min.apply(null, card._sizes.map(function(s){ return s.price; })) : 0;
 
     // sélecteur de format
@@ -142,6 +142,65 @@
     var sp = document.createElement('span'); sp.className = 'count'; sp.textContent = n; b.appendChild(sp);
     b.addEventListener('click', function(){ state.cat = key; state.cats = null; setCat(false); apply(true); });
   });
+  cards.forEach(function(c){
+    var ks = (c.dataset.category || '').split(' ');
+    filterBtns.forEach(function(b){ if (ks.indexOf(b.dataset.filter) > -1) c._search += ' ' + norm(b._name); });
+    c._search = ' ' + c._search.replace(/[^a-z0-9]+/g, ' ') + ' ';
+  });
+
+  // ---------- Recherche : produit, catégorie, ingrédient, prix ----------
+  var STOP = ['de','du','des','la','le','les','l','d','et','a','au','aux','en','pour','avec','un','une','sur','par','f','fr','fcfa','cfa','franc','francs','prix','produit','produits','cher','pas','mon','ma','je','cherche','veux','ingredient','ingredients','matiere','matieres','base','contient','naturel','naturelle','naturels'];
+  var CATW = { poudres:['poudre'], precuits:['precuit','plat'], cereales:['cereale'], snacks:['snack','collation'], graines:['graine'], epices:['epice','aromate'], patespulpes:['pulpe','pate'], autres:['autre'] };
+  var SYN = {
+    baobab:['bouye'], bouye:['baobab'], hibiscus:['bissap'], bissap:['hibiscus'], oseille:['bissap'],
+    nigelle:['habbatou','sawda'], cumin:['nigelle'], arachide:['noflaye','guerte','mbourake','pate d arachide'], cacahuete:['arachide','guerte','noflaye'],
+    souchet:['ndir'], tamarin:['solom','tamarinier'], courge:['nadio'], citrouille:['courge','nadio'],
+    the:['infusion','wass','quinkeliba'], tisane:['infusion','wass'], cafe:['cafe touba'], piment:['poivre','diar'],
+    jus:['bissap','bouye','pulpe','souchet','solom','tamarin','madd'], boisson:['bissap','bouye','pulpe','jus'],
+    farine:['poudre','farine'], chips:['coco'], noix:['cajou','noix','amande','noisette'], fruit:['mangue','ananas','papaye','corossol','passion','madd','tamarin','bouye','pulpe'],
+    biscuit:['kherou','sidem','biscuit'], bonbon:['nougat','guerte','madd'], couscous:['thiere','araw','sankhal','fonio'], bouillie:['bouillie','ngalakh','araw','sankhal'],
+    gros:['gros'], detail:['detail']
+  };
+  function toNum(t){
+    t = t.replace(/\s/g, '').replace(/(fcfa|cfa|frs?|f)$/, '');
+    var k = /k$/.test(t); t = t.replace(/k$/, '').replace(',', '.');
+    var v = parseFloat(t); if (isNaN(v)) return null; return Math.round(k ? v * 1000 : v);
+  }
+  function parseQuery(q){
+    var t = norm(q).replace(/(\d)[\s.](?=\d{3}\b)/g, '$1'), price = null, m;
+    var NUM = '(\\d+(?:[.,]\\d+)?\\s*k?)\\s*(?:f\\b|fcfa|cfa|frs?\\b|francs?)?';
+    var rx = [
+      [new RegExp('entre\\s+' + NUM + '\\s+et\\s+' + NUM), function(m){ return { min: toNum(m[1]), max: toNum(m[2]) }; }],
+      [new RegExp('(?:de\\s+)?' + NUM + '\\s*(?:-|a|à)\\s*' + NUM), function(m){ return { min: toNum(m[1]), max: toNum(m[2]) }; }],
+      [new RegExp('(?:moins\\s+de|<=?|max(?:imum)?|jusqu(?:\'|\\s)?a|pas\\s+plus\\s+de|sous)\\s*' + NUM), function(m){ return { min: 0, max: toNum(m[1]) }; }],
+      [new RegExp('(?:plus\\s+de|>=?|min(?:imum)?|a\\s+partir\\s+de|des|au\\s+moins)\\s*' + NUM), function(m){ return { min: toNum(m[1]), max: Infinity }; }],
+      [new RegExp('(?:environ|autour\\s+de|vers|~)\\s*' + NUM), function(m){ var v = toNum(m[1]); return { min: v * 0.8, max: v * 1.2 }; }],
+      [new RegExp('(?:^|\\s)' + NUM + '(?!\\s*(?:g|kg|l|ml|cl)\\b)(?=\\s|$)'), function(m){ var v = toNum(m[1]); return { min: v, max: v }; }]
+    ];
+    for (var i = 0; i < rx.length && !price; i++) {
+      m = t.match(rx[i][0]);
+      if (m) { price = rx[i][1](m); if (price.min > price.max) price = { min: price.max, max: price.min }; t = t.replace(m[0], ' '); }
+    }
+    var words = t.replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function(w){ return w && STOP.indexOf(w) < 0; });
+    var terms = words.map(function(w){
+      var stem = w.length > 3 ? w.replace(/(s|x)$/, '') : w;
+      var alts = [stem].concat(SYN[stem] || SYN[w] || []);
+      return alts;
+    });
+    var cat = null;
+    if (words.length) {
+      Object.keys(CATW).forEach(function(k){
+        if (words.every(function(w){ var st = w.length > 3 ? w.replace(/(s|x)$/, '') : w; return CATW[k].indexOf(st) > -1; })) cat = k;
+      });
+    }
+    return { terms: cat ? [] : terms, price: price, cat: cat };
+  }
+  function priceHits(c, pr){
+    var hits = [];
+    c._sizes.forEach(function(s, k){ if (s.price >= pr.min && s.price <= pr.max) hits.push(k); });
+    return hits;
+  }
+
   chips.forEach(function(c){
     c.addEventListener('click', function(){
       var on = c.getAttribute('aria-pressed') === 'true';
@@ -149,15 +208,30 @@
     });
   });
   var search = $('#searchInput');
-  search.addEventListener('input', function(){ state.q = search.value; apply(false); });
+  search.addEventListener('input', function(){
+    if (!state.q.trim() && search.value.trim()) { state.cat = 'tous'; state.cats = null; }
+    state.q = search.value; apply(false);
+  });
+  search.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); search.blur(); apply(true); } });
   $('#resetBtn').addEventListener('click', function(){ state = { cat: 'tous', cats: null, q: '', sort: 'default' }; search.value = ''; apply(true); });
 
   function apply(scroll){
-    var terms = norm(state.q).split(/\s+/).filter(Boolean), n = 0;
+    var pq = parseQuery(state.q), terms = pq.terms, n = 0;
+    if (pq.price) terms = terms.concat([['__prix__']]);
     cards.forEach(function(c){
       var cats = (c.dataset.category || '').split(' ');
       var catOk = state.cats ? state.cats.some(function(x){ return cats.indexOf(x) > -1; }) : (state.cat === 'tous' || cats.indexOf(state.cat) > -1);
-      var qOk = terms.every(function(t){ return c._search.indexOf(t) > -1; });
+      var qOk = pq.terms.every(function(alts){ return alts.some(function(a){ return c._search.indexOf(' ' + a) > -1; }); });
+      if (pq.cat) qOk = cats.indexOf(pq.cat) > -1;
+      if (qOk && pq.price) {
+        var hits = priceHits(c, pq.price);
+        qOk = hits.length > 0;
+        if (qOk && hits.indexOf(c._sel) < 0) {
+          c._sel = hits[0];
+          var sel = c.querySelector('.size-select'); if (sel) sel.value = String(hits[0]);
+          refreshTotal(c);
+        }
+      }
       c.hidden = !(catOk && qOk); if (!c.hidden) n++;
     });
     var arr = cards.slice();
@@ -170,14 +244,14 @@
     chips.forEach(function(c){ c.setAttribute('aria-pressed', !!state.cats && c.dataset.cats === state.cats.join(' ')); });
     var cur = filterBtns.filter(function(b){ return b.dataset.filter === state.cat; })[0];
     $('#catLabel').textContent = state.cat === 'tous' || !cur ? 'Catégories' : cur._name.replace(/\s*\d+$/, '');
-    var filtered = state.cat !== 'tous' || state.cats || terms.length;
-    $('#resultCount').textContent = n + (n > 1 ? ' produits' : ' produit') + (terms.length ? ' pour « ' + state.q.trim() + ' »' : '') + (state.cat !== 'tous' && cur ? ' · ' + cur._name.replace(/\s*\d+$/, '') : '');
+    var filtered = state.cat !== 'tous' || state.cats || state.q.trim();
+    $('#resultCount').textContent = n + (n > 1 ? ' produits' : ' produit') + (state.q.trim() ? ' pour « ' + state.q.trim() + ' »' : '') + (state.cat !== 'tous' && cur ? ' · ' + cur._name.replace(/\s*\d+$/, '') : '');
     $('#resetBtn').hidden = !(filtered || state.sort !== 'default');
     var empty = $('#emptyState'); empty.hidden = n > 0;
     if (!n) {
       var msg = 'Bonjour Camoora, je cherche : ' + (state.q.trim() || 'un produit qui n\'est pas dans la liste') + '. Est-ce disponible ?';
       $('#emptyWa').href = 'https://wa.me/' + WA + '?text=' + encodeURIComponent(msg);
-      $('#emptyText').textContent = terms.length ? 'Aucun résultat pour « ' + state.q.trim() + ' ». Vérifiez l\'orthographe ou demandez-le directement à Camoora.' : 'Essayez un autre mot ou une autre catégorie.';
+      $('#emptyText').textContent = state.q.trim() ? 'Aucun résultat pour « ' + state.q.trim() + ' ». Vérifiez l\'orthographe ou demandez-le directement à Camoora.' : 'Essayez un autre mot ou une autre catégorie.';
     }
     if (scroll) {
       var r = $('#productsTop').getBoundingClientRect();
